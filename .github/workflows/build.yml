@@ -10,7 +10,7 @@ on:
         required: true
       selection:
         type: string
-        description: 'all, administrative, taxation, political_township, municipality or tif_district'
+        description: 'all, administrative, taxation, neighborhoods, political_township, municipality, tif_district or chicago_neighborhoods'
         default: all
         required: true
       format:
