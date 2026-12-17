@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 import zipfile
 from unittest.mock import patch
 from osgeo import ogr, osr
@@ -24,6 +25,12 @@ class LayerTests(unittest.TestCase):
             result=inventory(select('neighborhoods'))
         self.assertEqual(result['layers'],[])
         self.assertEqual(result['additional_sources'][0]['id'],'chicago_neighborhoods')
+
+    def test_neighborhood_download_requests_shapefile_export(self):
+        config=select('chicago_neighborhoods')[0]
+        url=urlparse(config['download_url'])
+        self.assertEqual(url.path, '/api/geospatial/bbvz-uum9')
+        self.assertEqual(parse_qs(url.query), {'method':['export'], 'format':['Shapefile']})
 
     def test_missing_or_repeated_object(self):
         reconcile([1,2],[2,1])
