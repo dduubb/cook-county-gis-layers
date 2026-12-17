@@ -10,8 +10,10 @@ import shutil
 import subprocess
 import tempfile
 import urllib.parse
+import uuid
+import zipfile
 
-from osgeo import gdal, ogr
+from osgeo import gdal, ogr, osr
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -58,6 +60,10 @@ def select(selector):
         for key in ('id', 'category'):
             check(re.fullmatch('[a-z][a-z0-9_]*',c[key]), 'Invalid layer or category')
         check(c['label'] in c['fields'], 'Label field is missing')
+        check(c.get('source_type', 'arcgis') in ('arcgis', 'socrata_geospatial_zip'),
+              'Unsupported source type')
+        if c.get('source_type') == 'socrata_geospatial_zip':
+            check(c['key_field'] in c['fields'], 'Stable source key is not included in fields')
         if selector in ('all',c['id'],c['category']):
             found.append(c)
     check(found and len({c['id'] for c in found})==len(found), 'Empty or duplicate layer selection')
@@ -75,6 +81,8 @@ def reconcile(expected, actual):
 
 
 def extract(c, dest):
+    if c.get('source_type') == 'socrata_geospatial_zip':
+        return extract_geospatial_zip(c, dest)
     url = SERVICE+'/'+str(c['layer'])
     meta = fetch(url)
     check(meta['name']==c['name'] and meta['geometryType']=='esriGeometryPolygon', 'Source layer changed')
@@ -96,6 +104,66 @@ def extract(c, dest):
     save(dest/'source.geojson',dict(type='FeatureCollection',features=features),False)
     save(dest/'metadata.json',meta)
     return features
+
+
+def read_geospatial_zip(c, archive, dest):
+    with zipfile.ZipFile(archive) as source:
+        shapefiles = [name for name in source.namelist()
+                      if name.lower().endswith('.shp') and not name.startswith('/')]
+    check(len(shapefiles)==1, 'Expected exactly one shapefile in the source archive')
+    dataset = gdal.OpenEx(f'/vsizip/{archive}/{shapefiles[0]}', gdal.OF_VECTOR)
+    check(dataset is not None and dataset.GetLayerCount()==1, 'Could not read source shapefile')
+    layer = dataset.GetLayer(0)
+    definition = layer.GetLayerDefn()
+    field_names = {definition.GetFieldDefn(i).GetName().casefold():
+                   definition.GetFieldDefn(i).GetName() for i in range(definition.GetFieldCount())}
+    check(all(name.casefold() in field_names for name in c['fields']),
+          'Source schema changed')
+    key_field = c['key_field']
+    check(key_field.casefold() in field_names, 'Stable source key is missing')
+    source_srs = layer.GetSpatialRef()
+    check(source_srs is not None, 'Source shapefile has no coordinate reference system')
+    target_srs = osr.SpatialReference()
+    target_srs.ImportFromEPSG(4326)
+    source_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    target_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    transform = osr.CoordinateTransformation(source_srs, target_srs)
+    raw_features = []
+    keys = set()
+    for feature in layer:
+        attrs = {name: feature.GetField(field_names[name.casefold()]) for name in c['fields']}
+        value = attrs[key_field]
+        check(isinstance(value, str), 'Missing or invalid stable source key')
+        key = value.strip()
+        stable_key = key.casefold()
+        check(stable_key and stable_key not in keys, 'Missing or duplicate stable source key')
+        keys.add(stable_key)
+        geometry = feature.GetGeometryRef()
+        check(geometry is not None, f'Missing polygon {key}')
+        geometry = geometry.Clone()
+        check(geometry.Transform(transform)==0, f'Could not transform polygon {key}')
+        raw_features.append((key, stable_key, attrs, json.loads(geometry.ExportToJson())))
+    dataset = None
+    check(raw_features, 'Source shapefile contains no features')
+    features = []
+    for object_id, (key, stable_key, attrs, geometry) in enumerate(
+            sorted(raw_features, key=lambda row: row[0].casefold()), 1):
+        attrs['OBJECTID'] = object_id
+        attrs['GlobalID'] = str(uuid.uuid5(uuid.NAMESPACE_URL, c['source_url']+'#'+stable_key))
+        features.append(dict(type='Feature', id=object_id, properties=attrs, geometry=geometry))
+    save(dest/'source.geojson', dict(type='FeatureCollection', features=features), False)
+    save(dest/'metadata.json', dict(source=c['source_url'], download_url=c['download_url'],
+                                    archive_shapefile=shapefiles[0],
+                                    coordinate_system='OGC:CRS84'))
+    return features
+
+
+def extract_geospatial_zip(c, dest):
+    with tempfile.TemporaryDirectory() as temp:
+        archive = Path(temp)/'source.zip'
+        subprocess.run(['curl', '-fsSL', '--retry', '3', '--max-time', '120',
+                        '--output', str(archive), c['download_url']], check=True)
+        return read_geospatial_zip(c, archive, dest)
 
 
 def normalize(features,c):
@@ -198,7 +266,8 @@ def build_layer(c,root,formats):
     if 'geojson' not in formats:
         geo.unlink(missing_ok=True)
     counts=readback(c,dest,[a['OBJECTID'] for a,g in rows])
-    report=dict(c,source=SERVICE+'/'+str(c['layer']),retrieved_utc=captured,effective_date=None,
+    report=dict(c,source=c.get('source_url', SERVICE+'/'+str(c.get('layer'))),
+                retrieved_utc=captured,effective_date=None,
                 source_sha256=digest(dest/'source.geojson'),feature_count=len(rows),
                 missing_labels=len(issues['missing_label_ids']),repairs=len(issues['geometry_repairs']),
                 unique_ids_per_zoom=counts,path=dest.relative_to(root).as_posix()+'/',
@@ -208,12 +277,15 @@ def build_layer(c,root,formats):
     return report
 
 
-def inventory():
-    data=fetch(SERVICE)
-    configured={c['layer']:c['id'] for c in LAYERS}
+def inventory(selected=LAYERS):
+    county_layers=[c for c in selected if c.get('source_type', 'arcgis') == 'arcgis']
+    data=fetch(SERVICE) if county_layers else {'layers':[]}
+    configured={c['layer']:c['id'] for c in LAYERS if 'layer' in c}
     return dict(service=SERVICE, retrieved_utc=utc(), layers=[
         dict(layer=x['id'],name=x['name'],configured=configured.get(x['id']))
-        for x in data['layers']])
+        for x in data['layers']],
+        additional_sources=[dict(id=c['id'],name=c['name'],source=c['source_url'])
+                            for c in selected if c.get('source_type')])
 
 
 def validate(root):
@@ -275,11 +347,11 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.output.parent.resolve()) as tmp:
         dest=Path(tmp)/'gis-layers'
         dest.mkdir()
-        service=inventory()
+        chosen=select(args.selection) if args.operation!='inventory' else LAYERS
+        service=inventory(chosen)
         save(dest/'inventory.json',service)
         if args.operation!='inventory':
             formats=list(FORMATS) if args.format=='all' else [args.format]
-            chosen=select(args.selection)
             reports=[build_layer(c,dest,formats) for c in chosen]
             catalog=dict(schema_version=1,created_utc=utc(),commit=os.getenv('GITHUB_SHA'),
                          selection=args.selection,partial=len(chosen)!=len(LAYERS) or args.format!='all',

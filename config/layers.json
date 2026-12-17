@@ -19,6 +19,16 @@
       "fields": ["AGENCY_DESCRIPTION", "AGENCYNUM", "AGENCY"],
       "label": "AGENCY_DESCRIPTION", "color": "#a84018", "minzoom": 8, "maxzoom": 14,
       "maintainer": null
+    },
+    {
+      "id": "chicago_neighborhoods", "category": "neighborhoods",
+      "source_type": "socrata_geospatial_zip",
+      "source_url": "https://data.cityofchicago.org/Facilities-Geographic-Boundaries/Boundaries-Neighborhoods/bbvz-uum9",
+      "download_url": "https://data.cityofchicago.org/api/geospatial/bbvz-uum9?method=export&format=Original",
+      "key_field": "pri_neigh",
+      "name": "Chicago Neighborhoods (approximate)",
+      "fields": ["pri_neigh", "sec_neigh", "shape_area", "shape_len"],
+      "label": "pri_neigh", "color": "#7a3e9d", "minzoom": 8, "maxzoom": 15
     }
   ]
 }
