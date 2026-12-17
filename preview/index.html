@@ -45,6 +45,7 @@ async function start(){
   map.addControl(new maplibregl.NavigationControl({showCompass:false}));
   document.getElementById('reset').onclick=()=>map.fitBounds([[-88.27,41.46],[-87.51,42.16]],{padding:12});
   map.on('error',e=>statusLine.textContent=e.error.message);
+  const popup=new maplibregl.Popup();
   const controls=[];
   const overlays=[];
   const sheets=await Promise.all(catalog.layers.map(c=>read('../'+c.path+'style.json')));
@@ -63,7 +64,10 @@ async function start(){
       map.addLayer(layer,before);
       if(layer.type==='fill')overlays.push(layer.id);
     }
-    input.onchange=()=>sheet.layers.forEach(l=>map.setLayoutProperty(l.id,'visibility',input.checked?'visible':'none'));
+    input.onchange=()=>{
+      popup.remove();
+      sheet.layers.forEach(l=>map.setLayoutProperty(l.id,'visibility',input.checked?'visible':'none'));
+    };
     controls.push(c);
   }
   map.on('click',event=>{
@@ -74,7 +78,8 @@ async function start(){
       const name=String(feature.properties[c.label]||'').trim()||'Unnamed feature';
       lines.add(c.name+' · '+name+' · ID '+feature.properties.OBJECTID);
     }
-    if(lines.size)new maplibregl.Popup().setLngLat(event.lngLat).setText([...lines].join(' | ')).addTo(map);
+    popup.remove();
+    if(lines.size)popup.setLngLat(event.lngLat).setText([...lines].join(' | ')).addTo(map);
   });
   statusLine.textContent='Retrieved '+catalog.created_utc.slice(0,10)+' UTC · Counts are source features. Select an area for details.';
 }

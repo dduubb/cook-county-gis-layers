@@ -4,7 +4,7 @@ Build static boundary overlays from [Cook County GIS](https://gis.cookcountyil.g
 
 ## Run on demand
 
-Open [Build Cook County GIS layers](https://github.com/dduubb/cook-county-gis-layers/actions/workflows/build.yml), choose **Run workflow** on main and keep **build**, **all**, **all** for a complete package. Download the **gis-layers** artifact from the run summary. GitHub retains it for 14 days. Archive snapshots you want to keep. Editing the workflow on main also triggers a full build.
+Open [Build Cook County GIS layers](https://github.com/dduubb/cook-county-gis-layers/actions/workflows/build.yml), choose **Run workflow** on main and keep **build**, **all**, **all** for a complete package. Download the **gis-layers** artifact from the run summary. GitHub retains it for 14 days. Archive snapshots you want to keep. Editing the workflow, builder, preview or layer configuration on main also triggers a full build.
 
 | Selection | Category | Service layer | Label | Zoom |
 | --- | --- | --- | --- | --- |
