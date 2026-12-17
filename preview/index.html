@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cook County | Boundaries</title>
+<link rel="stylesheet" href="../../basemap/preview/vendor/maplibre-gl.css">
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px system-ui;color:#153549;display:flex;flex-direction:column;height:100dvh}
+header{display:flex;background:#112f42;color:white;align-items:center;gap:14px;padding:13px 18px}
+header strong{font-size:19px;letter-spacing:-.4px}header span{color:#c9d7df}header button{margin-left:auto;border:1px solid #9bb9bf;color:white;background:none;border-radius:5px;padding:6px 12px;cursor:pointer}
+nav{display:flex;align-items:center;flex-wrap:wrap;padding:12px 16px;gap:14px;border-bottom:1px solid #b4c8cd}
+label{display:flex;align-items:center;font-size:14px;cursor:pointer;gap:5px}input{width:16px;height:16px}
+#map{flex:1;min-height:100px;background:#edf2f3}
+footer{padding:10px 16px;font-size:13px;line-height:1.5}a{color:inherit}
+@media(max-width:550px){header strong{font-size:16px}nav{gap:6px;padding:7px 12px}header span{font-size:13px}}
+</style>
+</head>
+<body>
+<header><strong>Cook County</strong><span>Boundaries</span><button id="reset">County view</button></header>
+<nav aria-label="Displayed layers"></nav><div id="map"></div>
+<footer><span role="status" id="status">Loading the map…</span> · <a href="../catalog.json">Catalog</a> · <a href="https://gis.cookcountyil.gov/traditional/rest/services/politicalBoundary/MapServer">Cook County GIS</a></footer>
+<script src="../../basemap/preview/vendor/maplibre-gl.js"></script>
+<script src="../../basemap/preview/vendor/pmtiles.js"></script>
+<script>
+const statusLine=document.getElementById('status');
+const url=path=>new URL(path,location.href).href;
+async function read(path){
+  const response=await fetch(path);
+  if(!response.ok)throw Error('Missing '+path);
+  return response.json();
+}
+async function start(){
+  if(location.protocol==='file:'||!window.maplibregl||!window.pmtiles)
+    throw Error('Serve gis-layers/ beside basemap/ on a byte-range HTTP server.');
+  const root=url('../../basemap/');
+  const style=await read(root+'styles/research.json');
+  const catalog=await read('../catalog.json');
+  style.sources.base.url='pmtiles://'+root+'cook_county.pmtiles';
+  style.glyphs=root+style.glyphs;
+  style.sprite=root+style.sprite;
+  const protocol=new pmtiles.Protocol();
+  maplibregl.addProtocol('pmtiles',protocol.tile);
+  const map=new maplibregl.Map({container:'map',style,center:[-87.78,41.87],zoom:10.2,
+    maxBounds:[[-88.40,41.35],[-87.38,42.28]],maxZoom:19});
+  map.addControl(new maplibregl.NavigationControl({showCompass:false}));
+  document.getElementById('reset').onclick=()=>map.fitBounds([[-88.27,41.46],[-87.51,42.16]],{padding:12});
+  map.on('error',e=>statusLine.textContent=e.error.message);
+  const controls=[];
+  const overlays=[];
+  const sheets=await Promise.all(catalog.layers.map(c=>read('../'+c.path+'style.json')));
+  await new Promise(resolve=>map.loaded()||map.isStyleLoaded()?resolve():map.once('idle',resolve));
+  const before=style.layers.find(l=>l.type==='symbol')?.id;
+  for(const [i,c] of catalog.layers.entries()){
+    const sheet=sheets[i];
+    sheet.source.url='pmtiles://'+url('../'+c.path+c.formats.pmtiles);
+    map.addSource(c.id,sheet.source);
+    const label=document.createElement('label'), input=document.createElement('input');
+    input.type='checkbox';input.checked=i===0;input.style.accentColor=c.color;
+    label.append(input,c.name+' ('+c.feature_count+')');
+    document.querySelector('nav').append(label);
+    for(const layer of sheet.layers){
+      layer.layout={visibility:input.checked?'visible':'none'};
+      map.addLayer(layer,before);
+      if(layer.type==='fill')overlays.push(layer.id);
+    }
+    input.onchange=()=>sheet.layers.forEach(l=>map.setLayoutProperty(l.id,'visibility',input.checked?'visible':'none'));
+    controls.push(c);
+  }
+  map.on('click',event=>{
+    const hits=map.queryRenderedFeatures(event.point,{layers:overlays});
+    const lines=new Set();
+    for(const feature of hits){
+      const c=controls.find(x=>x.id===feature.source);
+      const name=String(feature.properties[c.label]||'').trim()||'Unnamed feature';
+      lines.add(c.name+' · '+name+' · ID '+feature.properties.OBJECTID);
+    }
+    if(lines.size)new maplibregl.Popup().setLngLat(event.lngLat).setText([...lines].join(' | ')).addTo(map);
+  });
+  statusLine.textContent='Retrieved '+catalog.created_utc.slice(0,10)+' UTC · Counts are source features. Select an area for details.';
+}
+start().catch(e=>statusLine.textContent=e.message);
+</script></body></html>

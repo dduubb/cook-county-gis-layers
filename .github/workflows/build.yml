@@ -1,0 +1,80 @@
+name: Build Cook County GIS layers
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        description: 'Build a package, inventory the service, validate a prior build or compare snapshots'
+        options: [build, inventory, validate, compare]
+        default: build
+        required: true
+      selection:
+        type: string
+        description: 'all, administrative, taxation, political_township, municipality or tif_district'
+        default: all
+        required: true
+      format:
+        type: choice
+        description: 'Choose all for a deployable catalog'
+        options: [all, geojson, geoparquet, pmtiles]
+        default: all
+        required: true
+      previous_run:
+        type: string
+        description: 'Previous numeric Actions run ID for validate or compare'
+        required: false
+  push:
+    branches: [main]
+    paths: ['.github/workflows/build.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container: debian:13-slim
+    steps:
+      - name: Install GDAL and PyArrow
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates curl git gdal-bin python3-gdal python3-venv
+          python3 -m venv --system-site-packages /opt/geo
+          /opt/geo/bin/pip install --only-binary=:all: pyarrow==22.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test source and geometry checks
+        run: /opt/geo/bin/python -m unittest discover -s tests -v
+      - name: Require a reference run for validation or comparison
+        if: inputs.operation == 'validate' || inputs.operation == 'compare'
+        env:
+          RUN: ${{ inputs.previous_run }}
+        run: echo "$RUN" | grep -Eq '^[0-9]+$'
+      - name: Retrieve the reference artifact
+        if: inputs.operation == 'validate' || inputs.operation == 'compare'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: gis-layers
+          path: previous/
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.previous_run }}
+      - name: Execute the selected operation
+        env:
+          OP: ${{ inputs.operation || 'build' }}
+          SELECTION: ${{ inputs.selection || 'all' }}
+          FORMAT: ${{ inputs.format || 'all' }}
+        run: |
+          set -- --operation "$OP" --selection "$SELECTION" --format "$FORMAT"
+          if [ "$OP" = validate ] || [ "$OP" = compare ]; then
+            set -- "$@" --previous previous/gis-layers
+          fi
+          /opt/geo/bin/python layers.py "$@"
+      - name: Upload the output folder
+        if: inputs.operation != 'validate'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gis-layers
+          path: out/
+          retention-days: 14
+          if-no-files-found: error

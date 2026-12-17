@@ -1,0 +1,24 @@
+{
+  "service": "https://gis.cookcountyil.gov/traditional/rest/services/politicalBoundary/MapServer",
+  "layers": [
+    {
+      "id": "political_township", "category": "administrative", "layer": 3,
+      "name": "Political Township", "fields": ["NAME", "NAME_TMP"],
+      "label": "NAME", "color": "#135b9b", "minzoom": 7, "maxzoom": 13,
+      "maintainer": "Cook County Clerk Tax Services"
+    },
+    {
+      "id": "municipality", "category": "administrative", "layer": 2,
+      "name": "Municipality", "fields": ["MUNICIPALITY", "AGENCY", "AGENCY_DESC"],
+      "label": "MUNICIPALITY", "color": "#00786a", "minzoom": 7, "maxzoom": 15, "extent": 65536, "simplification": 8,
+      "maintainer": "Cook County GIS"
+    },
+    {
+      "id": "tif_district", "category": "taxation", "layer": 24,
+      "name": "Tax Increment Financing (TIF) District",
+      "fields": ["AGENCY_DESCRIPTION", "AGENCYNUM", "AGENCY"],
+      "label": "AGENCY_DESCRIPTION", "color": "#a84018", "minzoom": 8, "maxzoom": 14,
+      "maintainer": null
+    }
+  ]
+}
