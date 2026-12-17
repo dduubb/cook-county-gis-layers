@@ -22,9 +22,9 @@
     },
     {
       "id": "chicago_neighborhoods", "category": "neighborhoods",
-      "source_type": "socrata_geospatial_zip",
+      "source_type": "socrata_geojson",
       "source_url": "https://data.cityofchicago.org/Facilities-Geographic-Boundaries/Boundaries-Neighborhoods/bbvz-uum9",
-      "download_url": "https://data.cityofchicago.org/api/geospatial/bbvz-uum9?method=export&format=Shapefile",
+      "download_url": "https://data.cityofchicago.org/resource/y6yq-dbs2.geojson?$limit=50000",
       "key_field": "pri_neigh",
       "name": "Chicago Neighborhoods (approximate)",
       "fields": ["pri_neigh", "sec_neigh", "shape_area", "shape_len"],
