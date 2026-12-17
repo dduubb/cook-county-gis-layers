@@ -2,12 +2,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import zipfile
+import shutil
 from unittest.mock import patch
-from osgeo import ogr, osr
+from osgeo import gdal, ogr, osr
 from layers import (
     normalize, reconcile, select, validate, save, compare, digest, write_parquet,
-    readback, read_geospatial_zip, inventory, build_layer,
+    readback, read_socrata_geojson, extract_socrata_geojson, inventory, build_layer,
 )
 
 
@@ -26,11 +26,11 @@ class LayerTests(unittest.TestCase):
         self.assertEqual(result['layers'],[])
         self.assertEqual(result['additional_sources'][0]['id'],'chicago_neighborhoods')
 
-    def test_neighborhood_download_requests_shapefile_export(self):
+    def test_neighborhood_download_requests_tabular_geojson(self):
         config=select('chicago_neighborhoods')[0]
         url=urlparse(config['download_url'])
-        self.assertEqual(url.path, '/api/geospatial/bbvz-uum9')
-        self.assertEqual(parse_qs(url.query), {'method':['export'], 'format':['Shapefile']})
+        self.assertEqual(url.path, '/resource/y6yq-dbs2.geojson')
+        self.assertEqual(parse_qs(url.query), {'$limit':['50000']})
 
     def test_missing_or_repeated_object(self):
         reconcile([1,2],[2,1])
@@ -74,13 +74,13 @@ class LayerTests(unittest.TestCase):
             result=compare(a,catalog,b,catalog)
             self.assertEqual(result['test'],dict(added=['c'],removed=['a'],changed=['b']))
 
-    def test_geospatial_zip_import_uses_repeatable_ids_and_wgs84(self):
+    def test_socrata_geojson_import_uses_repeatable_ids_and_wgs84(self):
         config={
             'id':'chicago_neighborhoods',
             'category':'neighborhoods',
             'name':'Chicago Neighborhoods (approximate)',
             'source_url':'https://example.test/neighborhoods',
-            'download_url':'https://example.test/neighborhoods.zip',
+            'download_url':'https://example.test/neighborhoods.geojson',
             'key_field':'pri_neigh',
             'fields':['pri_neigh','sec_neigh'],
             'label':'pri_neigh',
@@ -118,15 +118,17 @@ class LayerTests(unittest.TestCase):
                 feature.SetGeometry(polygon)
                 layer.CreateFeature(feature)
             dataset=None
-            archive=root/'source.zip'
-            with zipfile.ZipFile(archive,'w') as bundle:
-                for path in source.iterdir():
-                    bundle.write(path,path.name)
+            geojson=root/'source.geojson'
+            translated=gdal.VectorTranslate(str(geojson),str(shp),format='GeoJSON',dstSRS='EPSG:4326')
+            translated=None
             first_dir,second_dir=root/'first',root/'second'
             first_dir.mkdir()
             second_dir.mkdir()
-            first=read_geospatial_zip(config,archive,first_dir)
-            second=read_geospatial_zip(config,archive,second_dir)
+            with patch('layers.subprocess.run',
+                       side_effect=lambda args,check: shutil.copyfile(geojson,args[-2])) as download:
+                first=extract_socrata_geojson(config,first_dir)
+            self.assertEqual(download.call_args.args[0][-1],config['download_url'])
+            second=read_socrata_geojson(config,geojson,second_dir)
             self.assertEqual([f['properties']['pri_neigh'] for f in first],
                              ['Albany Park','Lake View'])
             self.assertAlmostEqual(first[0]['geometry']['coordinates'][0][0][0],-87.7,places=4)
@@ -136,7 +138,7 @@ class LayerTests(unittest.TestCase):
             self.assertEqual(len({f['properties']['GlobalID'] for f in first}),2)
             package=root/'package'
             with patch('layers.extract',
-                       side_effect=lambda c,d: read_geospatial_zip(c,archive,d)):
+                       side_effect=lambda c,d: read_socrata_geojson(c,geojson,d)):
                 report=build_layer(config,package,['geojson','geoparquet','pmtiles'])
             layer_dir=package/'neighborhoods'/'chicago_neighborhoods'
             self.assertEqual(report['feature_count'],2)
@@ -149,8 +151,8 @@ class LayerTests(unittest.TestCase):
             layer.SetFeature(feature)
             feature=layer=None
             dataset=None
-            with zipfile.ZipFile(archive,'w') as bundle:
-                for path in source.iterdir():
-                    bundle.write(path,path.name)
+            geojson.unlink()
+            translated=gdal.VectorTranslate(str(geojson),str(shp),format='GeoJSON',dstSRS='EPSG:4326')
+            translated=None
             with self.assertRaisesRegex(ValueError,'Missing or invalid stable source key'):
-                read_geospatial_zip(config,archive,first_dir)
+                read_socrata_geojson(config,geojson,first_dir)

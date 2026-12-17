@@ -11,7 +11,6 @@ import subprocess
 import tempfile
 import urllib.parse
 import uuid
-import zipfile
 
 from osgeo import gdal, ogr, osr
 import pyarrow as pa
@@ -60,9 +59,9 @@ def select(selector):
         for key in ('id', 'category'):
             check(re.fullmatch('[a-z][a-z0-9_]*',c[key]), 'Invalid layer or category')
         check(c['label'] in c['fields'], 'Label field is missing')
-        check(c.get('source_type', 'arcgis') in ('arcgis', 'socrata_geospatial_zip'),
+        check(c.get('source_type', 'arcgis') in ('arcgis', 'socrata_geojson'),
               'Unsupported source type')
-        if c.get('source_type') == 'socrata_geospatial_zip':
+        if c.get('source_type') == 'socrata_geojson':
             check(c['key_field'] in c['fields'], 'Stable source key is not included in fields')
         if selector in ('all',c['id'],c['category']):
             found.append(c)
@@ -81,8 +80,8 @@ def reconcile(expected, actual):
 
 
 def extract(c, dest):
-    if c.get('source_type') == 'socrata_geospatial_zip':
-        return extract_geospatial_zip(c, dest)
+    if c.get('source_type') == 'socrata_geojson':
+        return extract_socrata_geojson(c, dest)
     url = SERVICE+'/'+str(c['layer'])
     meta = fetch(url)
     check(meta['name']==c['name'] and meta['geometryType']=='esriGeometryPolygon', 'Source layer changed')
@@ -106,13 +105,9 @@ def extract(c, dest):
     return features
 
 
-def read_geospatial_zip(c, archive, dest):
-    with zipfile.ZipFile(archive) as source:
-        shapefiles = [name for name in source.namelist()
-                      if name.lower().endswith('.shp') and not name.startswith('/')]
-    check(len(shapefiles)==1, 'Expected exactly one shapefile in the source archive')
-    dataset = gdal.OpenEx(f'/vsizip/{archive}/{shapefiles[0]}', gdal.OF_VECTOR)
-    check(dataset is not None and dataset.GetLayerCount()==1, 'Could not read source shapefile')
+def read_socrata_geojson(c, path, dest):
+    dataset = gdal.OpenEx(str(path), gdal.OF_VECTOR)
+    check(dataset is not None and dataset.GetLayerCount()==1, 'Could not read source GeoJSON')
     layer = dataset.GetLayer(0)
     definition = layer.GetLayerDefn()
     field_names = {definition.GetFieldDefn(i).GetName().casefold():
@@ -122,7 +117,7 @@ def read_geospatial_zip(c, archive, dest):
     key_field = c['key_field']
     check(key_field.casefold() in field_names, 'Stable source key is missing')
     source_srs = layer.GetSpatialRef()
-    check(source_srs is not None, 'Source shapefile has no coordinate reference system')
+    check(source_srs is not None, 'Source GeoJSON has no coordinate reference system')
     target_srs = osr.SpatialReference()
     target_srs.ImportFromEPSG(4326)
     source_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
@@ -144,7 +139,7 @@ def read_geospatial_zip(c, archive, dest):
         check(geometry.Transform(transform)==0, f'Could not transform polygon {key}')
         raw_features.append((key, stable_key, attrs, json.loads(geometry.ExportToJson())))
     dataset = None
-    check(raw_features, 'Source shapefile contains no features')
+    check(0 < len(raw_features) < 50000, 'Empty or potentially truncated source GeoJSON')
     features = []
     for object_id, (key, stable_key, attrs, geometry) in enumerate(
             sorted(raw_features, key=lambda row: row[0].casefold()), 1):
@@ -153,17 +148,16 @@ def read_geospatial_zip(c, archive, dest):
         features.append(dict(type='Feature', id=object_id, properties=attrs, geometry=geometry))
     save(dest/'source.geojson', dict(type='FeatureCollection', features=features), False)
     save(dest/'metadata.json', dict(source=c['source_url'], download_url=c['download_url'],
-                                    archive_shapefile=shapefiles[0],
                                     coordinate_system='OGC:CRS84'))
     return features
 
 
-def extract_geospatial_zip(c, dest):
+def extract_socrata_geojson(c, dest):
     with tempfile.TemporaryDirectory() as temp:
-        archive = Path(temp)/'source.zip'
+        path = Path(temp)/'source.geojson'
         subprocess.run(['curl', '-fsSL', '--retry', '3', '--max-time', '120',
-                        '--output', str(archive), c['download_url']], check=True)
-        return read_geospatial_zip(c, archive, dest)
+                        '--output', str(path), c['download_url']], check=True)
+        return read_socrata_geojson(c, path, dest)
 
 
 def normalize(features,c):

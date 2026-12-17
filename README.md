@@ -19,7 +19,7 @@ To refresh a subset, enter a category or selection above. Available formats are 
 - **validate** checks an earlier build's files, checksums and feature IDs. Enter the numeric run ID from the end of that run's GitHub URL. The artifact must still be available.
 - **compare** validates an earlier build and downloads a fresh snapshot. It writes changes.json with added, removed and changed GlobalIDs for the selected layers. Any difference in the selected source attributes or geometry counts as a change, including a renumbered OBJECTID. Missing baselines are flagged separately.
 
-Chicago neighborhoods are downloaded from the [City of Chicago Data Portal](https://data.cityofchicago.org/Facilities-Geographic-Boundaries/Boundaries-Neighborhoods/bbvz-uum9) as a geospatial ZIP. Their IDs are generated from the source neighborhood name for repeatable comparisons. The City describes these boundaries as approximate and the names as unofficial; don't treat them as authoritative neighborhood definitions. Select `chicago_neighborhoods` or `neighborhoods` to build this layer on its own.
+Chicago neighborhoods are downloaded as GeoJSON from the [City of Chicago's tabular neighborhood dataset](https://data.cityofchicago.org/Facilities-Geographic-Boundaries/Neighborhoods_2012b/y6yq-dbs2), corresponding to its [neighborhood boundaries](https://data.cityofchicago.org/Facilities-Geographic-Boundaries/Boundaries-Neighborhoods/bbvz-uum9). Their IDs are generated from the source neighborhood name for repeatable comparisons. The City describes these boundaries as approximate and the names as unofficial; don't treat them as authoritative neighborhood definitions. Select `chicago_neighborhoods` or `neighborhoods` to build this layer on its own.
 
 ## Serve the files
 
