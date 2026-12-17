@@ -1,0 +1,9 @@
+# All source snapshots, layers and generated catalogs are build outputs.
+out/
+.cache/
+.venv/
+__pycache__/
+*.zip
+*.pmtiles
+*.parquet
+.DS_Store
